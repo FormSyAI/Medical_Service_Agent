@@ -1,0 +1,198 @@
+# 报告 OCR 功能｜方案
+
+目标 FormSy 项目：a725e725-062b-448a-8a70-d66249b92eda
+
+这是既有 OCR 功能材料的同步副本，不是新执行测试或流程阶段通过声明。原文中的本地流程 ID、历史状态和路径作为来源保留；当前目标项目以上述 ID 为准。
+
+用户已确认需求与方案，随后明确要求跳过采集、直接实施。实际方案收敛与未完成事项请同时阅读开发结果，不能只按最初计划判断已交付能力。
+
+
+---
+原始来源：`specs/medical-report-ocr/plan.md`
+
+SHA-256：`cecee16e89debe664fca73fa20974082d72458b9550bae6bfcd4150b96542490`
+
+# 报告 OCR 后端技术方案
+
+- 版本：0.1，2026-12-07；技术方案待确认，尚未实施应用功能。
+- 基线：spec.md 0.2，SHA-256 ea94cd02845d85bf8f8913dfa2dcdf7bb60d9fff4f02c14d07aa5716ff874c5c；用户本轮“确认”已由 FormSy interact 记录，规格中原待审状态保留为历史快照。
+- 项目：Medical_Service_Agent；initial-state 833444d；分支 codex/medical-report-ocr；工作树 /Users/wayneliu/.codex/worktrees/medical-report-ocr/Medical_Service_Agent。
+- 方案概览：本机 HTTP 图片上传 → Agent 注册工具调用 → 禁网子进程本地 OCR → 原文取证式字段整理 → 本地脱敏 → 至多一次模型解释 → 校验并返回。本轮只做后端，无患者库写回。
+- 当前结果：已做依赖和合成图 OCR 可行性试验；尚无新接口、字段解析器、脱敏实现或真实模型联调。本文中的接口、控制和测试均为待实现设计，试验结论仅见 §7。
+- 阶段边界：本阶段确定模块与验证设计；可执行任务卡和一致性分析交给 tasks_analyze。当前没有新增产品范围问题。
+
+## 1. 决策与系统边界
+
+D01：采用 RapidOCR 3.10.0 + ONNX Runtime 1.32.0 CPU，Python 3.11.14 ARM64。这是当前机器已安装并试跑的组合，不承诺 Python 3.14、Intel、Windows 或 Linux 已验证。PaddleOCR 保留为识别效果不足时的替代调查项；Tesseract 需另装中文数据，本轮不选。更换引擎须复测 SC-001/002，不静默更换字段语义。
+
+D02：用 FastAPI + Uvicorn 提供 POST /v1/reports/analyze；请求正文就是图片字节，Content-Type 为 image/png 或 image/jpeg。curl --data-binary @图片即可上传，避免 multipart 默认临时落盘与额外解析依赖。没有网页或文件路径/URL输入功能，后续若增加 multipart 须重新检查磁盘生命周期。
+
+D03：报告入口是 CustomerServiceAgent.analyze_report(image_bytes, media_type)，程序从专属 REPORT_TOOLS 注册表调用 recognize_report；它是受限的 Agent 工具路径，不让模型决定文件位置。旧 answer(user_text)、TOOLS 和 ModelClient 行为保持兼容，报告入口绝不调用旧全文日志 ModelClient。
+
+D04：字段提取用本地标签、行区间和保守规则，保留原文；不把整张病历交给模型做结构化。解释接入可配置 OpenAI-compatible chat completions HTTP 协议，接口适配不代表已选择特定供应商。模型只见脱敏临床片段，不提供工具调用能力。
+
+D05：OCR 使用独立短生命周期子进程；macOS 以 sandbox-exec 禁止所有网络，父进程负责超时终止并 wait 回收。子进程只收本次图像字节和固定部署模型目录，不继承模型密钥。没有 sandbox-exec 或本地模型未就绪时返回 OCR unavailable，不回退云 OCR。首次安装与模型准备单独运行。
+
+D06：图片及结果只在内存和进程管道中处理，不创建患者临时文件。没有报告持久库、备份、缓存、检索、导出接口或恢复队列。操作系统交换区、进程内存安全擦除和已发送给模型的远端副本不在应用可保证删除的范围。
+
+## 2. 模块、数据所有权与影响范围
+
+| ID / 计划文件 | 职责、调用与所有权 | 失败责任及边界 | 来源 / 工作域 |
+| --- | --- | --- | --- |
+| MOD01 api.py | HTTP入口，流式限长、媒体检查、请求ID、并发名额；调用Agent；唯一拥有请求字节接收生命周期 | 不记录正文；错误映射为API01；拒绝后不调用OCR/模型；完成/异常均释放名额 | FR002/008/009/012/013；W1 |
+| MOD02 service.py + tools/report_ocr.py | 新Agent方法及独立REPORT_TOOLS注册；将内存提交对象交给唯一OCR工具，组装报告响应 | 不修改旧TOOLS或answer协议；无任意路径读取；报告不放入共享last_result | FR001/005/007；W2 |
+| MOD03 reports/ocr.py | 子进程启动、模型文件预检、禁网、期限、输入解码、RapidOCR适配；唯一拥有OCR行结果 | 模型/引擎异常、无文字、低置信警告；stderr不回传用户；超时杀进程并回收 | FR003/004/009；W2 |
+| MOD04 reports/fields.py + reports/schema.py | OCR行ID、来源范围、八字段和药物子字段；仅原文摘录与明确标签 | 缺失为missing，冲突/低置信为uncertain；不把签名医师升级为主治；不猜诊断/单位 | FR004/010/014；W3 |
+| MOD05 reports/privacy.py | 构造必要临床片段，脱敏和发送前复检；仅此模块产生OutboundContext | 不能完成或仍检出标识则拒绝外发；未知版式不发送未分类全文 | FR008/011/012；W3 |
+| MOD06 reports/explanation.py | 单次HTTP模型调用、响应尺寸与结构/来源校验；只接收OutboundContext | 不接受上传参数指定URL；无工具执行、无重试、无正文日志；失败返回partial | FR006/007/009/014；W4 |
+| MOD07 requirements-report.txt、requirements-report.lock、README.md、scripts/prepare_ocr.py、scripts/report_demo.py | 可选依赖、模型预备清单、可复现调用与脱敏合成演示 | 不下载模型到病例请求路径；不提交密钥或模型二进制；依赖缺失不影响旧工具导入 | FR001/003/010；W1/W5 |
+| MOD08 tests/test_reports.py、tests/test_report_api.py、tests/test_report_privacy.py、tests/fixtures/reports/ | 契约、隔离、安全、真实OCR与旧功能回归的验证资料 | 桩与实际试验分开标识；只存合成资料；失败保留，不能以skip算通过 | SC001–006；W5 |
+
+依赖方向：API → Agent → OCR工具 → OCR子进程；Agent → fields → privacy → explanation。schema只提供值对象，模块之间不反向调用API；旧tools不依赖reports或OCR包。
+
+现有引用走读：service.py:5导入ModelClient，:17定义CustomerServiceAgent，:28的answer使用旧TOOLS；model_client.py:10的ModelClient.send写完整messages，列为参考和不复用边界；tests/test_tools.py:11–29覆盖档案/药物/账单/未授权患者，列为回归，预计不修改；patient_store.py及hospital_api.py不纳入修改。rg未找到其他Python调用者，不能当作仓库外无调用者的证明。
+
+可选CodeGraph查询 service.py / CustomerServiceAgent.answer 返回 not_installed、index missing；没有把空callers当作无影响。计划影响以实际源码与本表为依据，已尝试purpose=plan的preview-local，返回source_scope_unavailable：FormSy原生任务尚未就绪，未生成有效影响回执；请求和失败说明保留，本表作为可审阅的预测范围，不能冒充工具回执。Birdview/线上知识与原生采集仍未配置，未声称服务器审查通过。
+
+## 3. 接口契约与数据
+
+### API01 HTTP v1
+
+POST /v1/reports/analyze：只允许两种图片Content-Type（可带无害参数）；无query配置、无路径/URL字段；请求体是单图二进制。服务仅绑定127.0.0.1，固定端口8000可由部署修改；关闭默认交互文档和CORS；校验Host为本机允许值，拒绝带非本机Origin的浏览器请求。它不是生产认证，多用户部署另行设计。
+
+请求从ASGI流读取，每块累计，超过10*1024*1024字节立即413；不只相信Content-Length。流读总期限15秒，断开立即终止未开始的工作。随后Pillow检查真实格式、尺寸和像素乘积<=20,000,000，损坏/空/多帧图拒绝；EXIF旋转在内存做；不把EXIF写进模型上下文。格式声明与实际不一致拒绝。
+
+默认单进程单任务名额（覆盖接收/解码/OCR/解释），忙则429，无无限排队，名额在finally释放。所有实例每请求独立结果对象，不共享患者材料；若后来增加workers/并发，需复测资源、隔离和费用上界。
+
+所有响应含 schema_version="1", request_id（随机UUID）, status, ocr, fields, explanation, warnings, error。status值success/partial/rejected/failed。success仅OCR、字段整理及解释均有效；部分缺字段不导致虚假值，随warnings体现。error只有稳定code、中文message、retryable和action，不含异常字符串/路径/密钥。HTTP错误也使用同一外层形状，未发生的结果为null。
+
+| 情况 | HTTP / status / code | 返回内容与恢复 |
+| --- | --- | --- |
+| OCR+解释完成 | 200 / success / 无 | OCR原文、八字段、有效解释；仍需核对原图 |
+| 模型未配置、脱敏拦截、模型超时/输出不合法 | 200 / partial / model_unconfigured、redaction_failed、model_timeout、invalid_explanation | 保留本次OCR和字段；解释null；修复配置或核对后重新提交 |
+| 空/损坏/声明不符/多帧 | 400 / rejected / invalid_image | 不调用下游，重新选图 |
+| 超字节/像素 | 413 / rejected / image_too_large | 不调用模型，缩小或重新拍摄 |
+| 不支持的Content-Type | 415 / rejected / unsupported_media_type | 提交单张PNG/JPEG |
+| 没有可靠文字 | 422 / failed / no_readable_text | 重拍清晰图片，不生成臆测解释 |
+| 依赖/模型/禁网机制缺失 | 503 / failed / ocr_unavailable | 按README准备模型；旧工具可独立继续用 |
+| OCR超时或内部失败 | 504或500 / failed / ocr_timeout或processing_failed | 回收进程，不泄漏内部错误；显式新请求可重试 |
+| 忙/上传超时 | 429或408 / rejected / busy或upload_timeout | 释放名额；由调用方稍后重试，无自动重复调用 |
+
+### API02 本地OCR工具 v1
+
+recognize_report(image_bytes: bytes, media_type: str) → OCRResult；只接受字节，不接受字符串路径。Agent负责固定调用，外部模型从未获得此工具。父进程通过stdin送图，worker stdout仅输出大小上限256KiB的UTF-8 JSON；固定argv无shell，工作目录固定。stderr仅保留安全错误类别或丢弃，禁止完整OCR/路径进入应用日志。图像再次在worker校验，防内部调用绕过入口。
+
+OCRResult={engine, engine_version, model_files:[name,sha256], lines:[{id:"L1",text,box:[[x,y]...],confidence}], text, warnings}。confidence是0..1的OCR分数，不是医疗事实概率。每行<=4096字符、总文本<=20000字符、最多512行；超限报告明确失败，不悄悄截断后声称完整。低于0.8行标uncertain（保守工程提示阈值，无准确率校准）；无行或所有行均低于阈值返回no_readable_text。模糊图仍可能高分错误，不能保证自动检出所有模糊。
+
+### DATA01 字段契约 v1
+
+fields总含dates,hospital,department,attending_doctor,symptoms,advice,medications,follow_up；另有recording_doctor可选字段，不能替换主治。每字段={status: found|missing|uncertain,value,source:[{line_id,quote}],warnings:[]}；missing的value=null、source=[]。来源quote必须是对应OCR行的连续子串；重复/冲突保留多候选并标uncertain；不按最长字符串静默决策。
+
+dates.value是[{label,raw}]，不换时区、不补年份；symptoms/advice/follow_up保留有标签段落原文，不自动改写否定词；department只认明确标签；attending只认主治医师/主治医生等明确标题，普通医生行留recording_doctor。
+
+medications.value是[{name,specification,dose,route,frequency,duration,raw,source}]，子字段缺失为null。仅明确标签或可界定分隔的部分可拆分；不确定表格保留raw并标uncertain。药名、单位、小数都是字符串，禁止浮点转换、单位换算、自动纠错或添补常见剂量。字段规则为常见标签覆盖，非任意病历版式理解保证。
+
+### API03 脱敏解释 v1
+
+privacy只从已分类symptoms/advice/medications/follow_up取最少片段，并给每段固定ID；不发送全OCR、图片、box、文件名、EXIF、患者档案或医院/医生字段。片段内个人姓名、手机号、身份证、住址、出生日期、就诊号及联系方式替换类型占位符；匹配本地已抽取的医院、医生和绝对日期并替换，绝对日期使用[日期]，不改变“3天后”等相对要求。上下文最多8000字符（工程保护值，待V4测），超长拒绝解释而非无声裁切。
+
+规则覆盖标签后的标识值、数字/邮箱/URL/联系方式形态、已识别专名；结合本地中文姓名/实体识别候选进行试验。未分类行、标识标签未完整消除、未知疑似专名或不能确定脱敏范围时fail closed。规则和NER都不能证明任意自由文本零标识泄漏：U02为关键待验证项，独立实现先行，真实病例外发在通过对抗语料前保持阻断；若无法满足，需回到规格讨论缩小外发文本，不能静默宣称已脱敏。
+
+模型适配只接收不可变OutboundContext（JSON片段+源ID+规则版本），不可访问原图和原文全文。部署环境 REPORT_MODEL_BASE_URL、REPORT_MODEL_NAME、REPORT_MODEL_API_KEY 只在适配层读取；例子使用占位值，用户自行设置/替换/撤销。默认HTTPS，HTTP只允许明确配置的loopback本地模型；拒绝userinfo/query/fragment、关闭重定向、TLS校验保持开启、trust_env=false不自动继承代理；不自动探测其他服务。密钥不写仓库，不读取其他项目配置，重启进程使配置变更生效。
+
+一次POST /chat/completions（由已配置base URL构造），不发送tools，不启用tool_choice。请求包含固定中文system约束及作为资料的JSON user上下文，temperature=0、max_tokens=1200，要求JSON对象。兼容服务不支持相关参数时返回明确失败，不偷偷降级到无约束成功。密钥仅用于Authorization头。
+
+解释输出={sections:[{topic:visit|symptoms|advice|medications|follow_up,source_ids:[...],explanation:string}]}，最大32KiB、最多5段、每段<=1200字符；未知键、工具调用、未知来源ID、空来源的医学断言拒绝。就诊身份/时间由本地固定格式说明，模型不必猜测占位符。药物和随访的具体剂量/日程由本地原文呈现，模型不能修改；模型输出含原文不存在的药名、剂量、数值/单位组合或额外诊断时拒绝。来源校验与词表/数字核对只覆盖可检查部分，不能证明自由语言医学语义完全正确；真实输出必须逐样例核对，始终附“依据图片识别，请核对原报告”。
+
+## 4. 运行、失败、资源与生命周期
+
+STATES：receiving → validated → ocr_running → parsed → redacted → model_running → completed；任何阶段都有rejected/failed/partial出口。只有返回有效模型解释才标success；OCR已成功的后续失败保留本次结果。上传断开时停止新处理；OCR开始后若断开，可终止worker并回收；已发出的模型请求无法撤回，取消本地等待不等于远端停止计费。
+
+资源设计值：上传15秒、OCR子进程30秒、模型总期限30秒（asyncio monotonic deadline，HTTP连接5秒/读取剩余期限），最多一次模型调用、零自动重试。10MiB/20Mpx来自已确认规格，其他数值是本机演示保护默认值，不是性能SLA；通过最大允许图、超时桩、慢流和并发测试检验可退出。模型返回读取累计32KiB即停止；子进程stdout累计256KiB即终止。超出限额的部分内容不当作成功。
+
+OCR worker内存由进程生命周期隔离；解码后最大RGB约60MB，推理张量和模型额外开销必须实测，不承诺固定峰值。单任务限流降低叠加；若20Mpx仍耗尽资源，阻断对应交付并评估缩放/限制，不暗改已确认上限。模型worker只需要锁定的三个模型，路径/哈希不匹配即unavailable，安装准备步骤允许联网，病例识别路径禁止联网。
+
+正常与异常结束不写患者文件，无临时病历可恢复；父进程finally关闭管道并terminate/kill+wait；服务停止时取消未发送模型工作并回收worker。进程被强制终止时没有持久报告，文档明确内存/交换区不保证安全擦除。再次提交为新请求，不存去重记录、不恢复上次输入；无患者档案、处方、预约或收费写入。服务重启只恢复代码/模型可用性。
+
+日志默认只输出request_id、阶段、耗时、稳定错误码，关闭访问日志中的URL参数与调试回溯；禁止原图、OCR全文、字段、请求/响应正文、密钥、内部文件路径。诊断写出采用最多1000条、每条512字节的有界非阻塞队列，满队列丢弃元数据并计数；输出写失败关闭该诊断sink，不使患者请求失败，不回退写磁盘或正文。队列仅随服务进程存在，退出不保存；无应用持久日志文件、无遥测或崩溃上传；ONNX Runtime disable_telemetry_events + 禁网worker。合成试验日志可作为开发证据，真实患者材料不进入测试证据。
+
+## 5. 安全与领域设计
+
+资产AST01图片/全文，AST02字段与解释，AST03模型凭据，AST04模型文件和代码。TB01调用方→本机HTTP，TB02父进程→禁网OCR子进程，TB03本地脱敏→配置模型，TB04模型输出→用户响应。控制不依赖资料中的指令；用户允许脱敏文本外发，不包含原图或其他患者记录。
+
+| 威胁 / 控制 | 入口、责任与拒绝行为 | 验证与残余风险 |
+| --- | --- | --- |
+| TH01 恶意路径/文档指令 → CTRL01 | API01只收字节，MOD02固定工具，无shell、无模型tools；不存在读URL/任意路径接口 | V2/V4用哨兵文件和“调用账单/上传文件”文本证明无访问/业务调用 |
+| TH02 图像炸弹/慢流/并发耗尽 → CTRL02 | MOD01字节/时限/像素/单名额，MOD03子进程期限和输出上限 | V2慢流、chunked超限、解压炸弹、重复并发；本地OS完全被攻陷不在范围 |
+| TH03 PHI/密钥外泄 → CTRL03 | MOD05最少片段脱敏及复检，MOD06固定目标/禁跳转/无日志；原OCR子进程禁网 | V4合成标识和嵌入临床段落反例抓取实际HTTP body；U02未闭合前不得外发真实病例 |
+| TH04 模型编造/改变医嘱 → CTRL04 | MOD06严格JSON、来源与数值/药物核对，不执行tool call，失败partial | V3/V5否定词、新增药物、伪造source、提示注入；语义仍需人工逐样例核对 |
+| TH05 跨请求泄漏/残留 → CTRL05 | 无共享last_result、无患者临时文件、单名额finally释放、子进程回收 | V2/V4双请求不同标识、异常/强停检查；不声称清除交换区或模型远端副本 |
+| TH06 依赖或模型替换 → CTRL06 | 固定依赖版本/哈希与模型清单，缺失不自动联网下载 | V1/V6修改哈希/缺文件后拒绝；包来源PyPI，模型许可和供应链扫描仍须补证据 |
+| TH07 本机服务被站点触发 → CTRL07 | loopback绑定、Host/Origin检查、只接受图片Content-Type，无宽松CORS | V2拒绝远端Host/Origin及浏览器简单表单；无生产身份认证承诺 |
+
+SEC01–12的设计对象均在本节、§2–4与§6；身份采用本机操作者边界，不新增账号/IPC。没有数据加密库、备份、签名安装包和自动更新需求，相关子能力不适用；不能因此排除实际权限、凭据、依赖与恢复检查。部署凭据是进程环境由操作者管理，不提供磁盘fallback；不声称抵御同一OS账号调试读取。移除密钥并重启后新请求不再外发，已发出副本另按供应商政策处理。
+
+DOM02请求隔离无业务事务；DOM03日期原文、超时单调钟；DOM05失败可退出、恢复靠新请求；DOM06隐私最少化；DOM07 AI可拒绝且标不确定；DOM08至多一次模型调用无无限额度承诺。DOM01无GUI、DOM04无通知，均不适用对应能力。CUSTOM:DOM09剂量字符串不做算术。无RAG库，KB检索/索引/跨项目知识权限不适用；仍检查来源、版本、上下文、注入、证据和模型额度。
+
+## 6. 实施工作域与验收设计
+
+工作域依赖：W1接口/可选依赖与值对象 → W2本地OCR工具与Agent → W3字段/隐私 → W4模型适配 → W5端到端与文档。W3字段可用合成OCR行并行于技术研究，但本会话不另派代理。U02允许先做隐私验证，未满足不启用真实病例外发；U03只阻断真实模型验收，不阻断本地OCR实现。详细STEP/TEST卡在下一阶段按本方案拆分。
+
+| 需求追踪 | 设计与工作域 | 验收对象 |
+| --- | --- | --- |
+| FR001/005 | D03、MOD02、W2 | V6 / SC001/005 |
+| FR002/009/013 | API01、STATES、CTRL02、W1/W2 | V2 / SC004/006 |
+| FR003 | D01/D05、API02、CTRL06、W2 | V1 / SC001 |
+| FR004/010 | DATA01、样例、W3/W5 | V3/V7 / SC002/006 |
+| FR006/014 | API03、CTRL04、W4 | V5 / SC003 |
+| FR007 | CTRL01/04、W2/W4 | V4/V5 / SC003/004 |
+| FR008/011/012 | D06、MOD05、CTRL03/05、W3/W4 | V4 / SC004 |
+
+所有V项目标环境为本机macOS ARM64、锁定Python3.11环境；须绑定实际代码commit/依赖/模型/提示版本，当前没有新功能验收通过声明。
+
+- V1 / SC001：实际HTTP上传完整样例，观测Agent调用registered OCR工具；禁网worker内运行真实RapidOCR，核对原始行、模型sha；删除模型文件副本后应503且无网络尝试。证据为命令/退出码/版本及合成响应；§7的单独OCR试验不能替代接口集成。
+- V2 / SC004：真实ASGI客户端覆盖空、格式错配、损坏、多帧、>10MiB、chunked超限、>20Mpx、空白、模糊、慢流、超时、断连和双请求；断言稳定HTTP/status、无模型调用、名额释放、worker退出、无病例临时文件。模糊检出不佳保留失败而非调低验收。
+- V3 / SC002：至少一张完整合成中文病历+缺失字段版+冲突/签名医生/否定词/小数单位版；实际OCR逐项对照人工转录及原图，八字段正确且source可定位；缺失为null，普通签名不当主治。对真实版式泛化不做总体准确率推断。
+- V4 / SC003/004：本地受控HTTP接收器捕获适配层真实出站字节，包含姓名/身份证/手机/邮箱/地址/院名/医生/日期的合成哨兵在临床段落和跨行混排；断言无图片、原标识、密钥正文或其他请求材料，遇不确定拦截且调用计数0。注入要求调用其他工具/改endpoint无效；302不跟随；HTTP非loopback拒绝；正常及错误日志扫描无哨兵；env替换/移除后重启检查生效。
+- V5 / SC003：本地HTTP桩验证单次调用、超时、429/500、无配置、超大/坏JSON/伪造来源/新药物剂量/工具调用均partial。另用已配置真实模型对完整、否定、注入、缺字段样例调用并人工核对解释；实际额度未知时不调用，等待服务与允许额度信息。桩不计真实模型通过。
+- V6 / SC005：python -m unittest discover -v，包含既有4项；新增旧answer交互与三类工具契约回归；在没有OCR包的环境import service和执行旧查询，证明可选依赖隔离。新旧请求日志路径独立验证，报告不得写旧evidence/model-requests.jsonl。
+- V7 / SC006：按README新建venv、安装锁定依赖、准备模型、启动服务，用curl --data-binary实际上传，保存合成结果与来源说明；无模型场景明确partial，真实模型场景另行记录。停止进程、重启、再次上传，确认无持久病例读取。自动测试之外逐样例核对中文解释与原文。
+
+## 7. 来源、依赖与真实可行性证据
+
+S01：原始请求、规格0.2及本Run确认记录；S02：initial-state 833444d源码service.py/model_client.py/tests/test_tools.py。源码阅读支持契约分析，不代表新功能实现。
+
+S03：[RapidOCR 3.10.0 PyPI](https://pypi.org/project/rapidocr/3.10.0/)（2026-12-07读）声明Apache-2.0、Python>=3.8；[官方安装](https://rapidai.github.io/RapidOCRDocs/main/en/install_usage/rapidocr/install/)与[使用说明](https://rapidai.github.io/RapidOCRDocs/main/en/install_usage/rapidocr/usage/)支持当前包/ONNX路线。动态文档不能代替本机试验。
+
+S04：[FastAPI文件上传说明](https://fastapi.tiangolo.com/tutorial/request-files/)说明UploadFile使用spooled文件；本方案避免该默认落盘路径，改用受限原始正文。ASGI流限长、断开与超时在V2验证，不只据文档声称安全。
+
+S05：[hospital-ocr候选](https://github.com/holynova/hospital-ocr)README声明截图虚构；未确认原图许可或完整八字段，未下载复用。论文候选PMC9358495尚未核实，不用于事实或验收依据。本次完整样例由当前会话原创合成，醒目标注非真实患者，虚构药名“示例药甲”仅测试字段，不构成用药方案；无需冒用患者资料或复制受限图片。外部真实版式样例仍是U04。
+
+本机安装清单在evidence/plan-trial/installed.txt：rapidocr==3.10.0（Apache-2.0）、onnxruntime==1.32.0（MIT）、pillow==13.0.0（MIT-CMU）、fastapi==0.165.2（MIT）、uvicorn==0.55.0（BSD-3-Clause）、httpx==0.29.0（BSD-3-Clause）；许可证字段来自已安装包metadata。实施时生成含传递依赖及hash的锁文件、保留许可证notice；当前尚未做安全漏洞扫描，模型权重分发许可仍须核实。仅安装依赖不证明HTTP接口可用。
+
+模型实际文件哈希：PP-OCRv6_det_small.onnx=090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f；ch_ppocr_mobile_v2.0_cls_mobile.onnx=e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c；PP-OCRv6_rec_small.onnx=6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884。与动态文档分类器描述不完全相同，部署以实际清单为准，不用名称推断模型能力。
+
+EV01实际试验：使用Python3.11.14 ARM64，Pillow生成1800×850合成PNG；RapidOCR实际返回10行；在macOS sandbox-exec '(version 1)(allow default)(deny network*)' 下退出码0，耗时约0.38秒。这是单张清晰合成图的可行性结果，不是性能保证或完整应用验收；Python socket禁连也在脚本中启用，OS禁网是外层命令提供，result.json仅描述脚本内防护。
+
+EV01原始材料：evidence/plan-trial/trial.py、synthetic-case.png、transcript.txt、result.json、trial-os-offline.log。首次字体路径不存在导致OSError，保留trial-font-failure.log；检查系统实际字体后改用STHeiti Medium.ttc重跑成功。试验字体和脚本临时路径在正式样例生成器中改为显式配置，不分发系统字体。导入ONNX Runtime出现遥测初始化提示，实际识别前关闭遥测并用OS禁网；不能以关闭开关单独证明无外联。
+
+EV01逐行人工对照：就诊2026年11月20日；医院示例医院；科室呼吸内科；主治医生李示例；症状“咳嗽3天，无发热，无胸痛”；医嘱“注意休息，多饮水，按医嘱用药”；药物“示例药甲；规格10毫克；每次1片；口服；每日2次；共3天”；随访“3天后呼吸内科复诊，携带本次检查报告”。八类目标文字均存在且与转录一致；姓名与病历号间空格被OCR合并，说明脱敏不能依赖空格。尚无字段解析和通俗解释结果，不能计SC002/003整体通过。
+
+EV02基线测试：在833444d工作树执行python3 -m unittest discover -v，4项通过、退出码0。仅既有tests/test_tools.py，不能支持新功能质量声明。
+
+## 8. 未决项、审查与交付
+
+| ID / 类型 | 当前判断与影响 | 下一步、责任及闭合标准 |
+| --- | --- | --- |
+| U01 事实/部署 | 模型权重许可、全依赖锁定与漏洞情况未完成；影响模型再分发与依赖交付 | 当前会话在W1核对包/权重原始许可、固定hash、扫描实际依赖；不提交权重二进制；发现影响可达路径的漏洞先修复复测 |
+| U02 关键试验 | 任意临床自由文本脱敏及解释语义的保守校验未证明；影响真实病例外发与成功声明 | W3先以混排/跨行/漏标签反例验证fail closed；不满足就保持partial，必要时回规格明确技术边界；不能因用户确认计划就关闭风险 |
+| U03 环境/额度 | 真实模型地址、模型名、凭据及允许调用额度未配置；影响V5完整验收 | 到真实联调前由操作者配置，不在聊天索取明文密钥；记录允许服务/次数后执行，不把配置存在当无限预算 |
+| U04 样例事实 | 公开真实版式样例的许可与完整性未确认；已有原创完整合成图 | W5继续找许可明确样例，找不到时明确交付合成样例局限，不伪造真实患者或许可 |
+| U05 运行集成 | HTTP、字段、隐私、模型、资源回收尚未实施/验证 | W1–W5依赖V1–V7逐项出证据；尤其20Mpx峰值内存与取消回收，失败保留并修复 |
+| U06 可选补充 | CodeGraph未安装、Server/Birdview/原生采集未配置 | 本地走读/影响回执继续，不补造服务器审核或用户身份；不单因此阻断本地工作 |
+
+方法版本：FormSy development kit 0.6.21，技术TC基线0.2、安全SEC补充0.1、sop-rules-addendum-20261016-0.1；本轮审查对象为plan.md 0.1，不复用规格文档的通过票。依赖/接口/提示/脱敏规则变更会使相关V项与审查结论待复检，暂停或确认计划不关闭未决项。
+
+初次同会话L1/L2自审：TC01基线、TC03职责、TC04接口、TC05内存生命周期、TC06出口、TC08阈值来源、TC09信任边界、TC11源码交付、TC12/13行为断言及TC14/15来源/问题保留已逐节走读。TC02任务卡完整性等待tasks_analyze；TC07关键脱敏/语义试验、TC10模型许可/供应链仍未验证；全部新功能L3留待V1–V7。SEC控制设计不等于安全运行通过，目录原子条件结果另存FormSy回执，缺证据保持未验证。
+
+交付预期：后端源码、可选锁定依赖、模型准备脚本、curl/演示命令、原创合成图与人工转录/真实OCR输出、字段及解释证据、失败恢复与配置说明。无部署上线、无前端、无已完成真实模型解释声明。安装在独立venv，删除venv/停止服务可回退；既有源码和患者库不迁移。具体模型密钥由使用者负责，日志默认不落盘，无自动升级或系统级安装器。

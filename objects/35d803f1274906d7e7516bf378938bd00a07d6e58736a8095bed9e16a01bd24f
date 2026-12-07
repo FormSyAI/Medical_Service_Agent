@@ -1,0 +1,172 @@
+# 报告 OCR 功能｜开发结果
+
+目标 FormSy 项目：a725e725-062b-448a-8a70-d66249b92eda
+
+这是既有 OCR 功能材料的同步副本，不是新执行测试或流程阶段通过声明。原文中的本地流程 ID、历史状态和路径作为来源保留；当前目标项目以上述 ID 为准。
+
+分支：`codex/medical-report-ocr`；当前基线 HEAD：`833444db813c49a868af01143bab9ae2ef3b9d88`。功能修改尚未提交；此 HEAD 不是包含本次实现的提交。
+
+
+---
+原始来源：`specs/medical-report-ocr/evidence/implementation/implementation-notes.md`
+
+SHA-256：`cae69e4e2f38f7bf36725d4910190d6ea1686eefc5dbdbd614c0e89767f43dc9`
+
+# 实施记录（2026-12-07）
+
+用户明确要求：“先跳过采集，直接按已确认的方案开发功能，不要再卡在流程上了。”据此直接实现与本地验证，没有安装采集组件、上传聊天记录或伪造 FormSy 阶段通过记录。工作树为 `codex/medical-report-ocr`，基线 `833444d`，没有提交、合并或推送。
+
+已实现：原始图片上传、注册 Agent OCR 工具、macOS 隔离本地 OCR、字段来源提取、失败封闭的临床语法过滤、独立无正文日志模型适配器、受约束中文解释校验、错误与部分成功、运行和测试脚本。
+
+实际设计收敛：
+- 为避免正则脱敏漏人名，模型输入采用完整匹配的有限临床语法；词表未覆盖时跳过模型。不是任意报告的通用脱敏系统。
+- 为避免仅凭来源编号接受错误医学语义，模型输出限制为本次原文生成的解释模板，未实现自由扩写。
+- 报告路径默认不写日志（包括元数据），没有引入队列式日志服务。
+- 当前平台仅验证 macOS arm64 / Python 3.11；其他系统需要独立的无网络 OCR 隔离适配。
+
+独立审查发现并通过回归测试修复：复诊模板错误推断原科室；模型 message=null 导致整体失败。另补测并修复了 OCR 可选依赖影响旧服务导入的问题。
+
+证据：tests.json / tests.log 为全量实际测试；http-demo.json / http-demo.log 为真实本机 HTTP + OCR，模型未配置时 partial；ocr-result.json 为实际隔离 OCR 输出；dependency-audit.json 为35个锁定依赖的已知漏洞查询，扫描时未发现已知漏洞（不等于不存在漏洞）。
+
+未完成外部验证：没有真实模型服务配置/凭据，未进行云模型调用，不计作通过。FR-006/010、SC-003/004/006 涉及真实解释的部分只完成实现和模拟协议验证。FR-001–005/007–009/011–014 的本地行为由测试和代码支撑；不将它们自动等同于 FormSy 或外部合规认证。SC-001/002/005 有实际本地证据；模糊图片只用低置信度条件测试，未验证普遍模糊检测效果。
+
+依赖与权重：RapidOCR 代码 Apache-2.0、ONNX Runtime MIT（包元数据）；权重以安装包随附原文件读取与哈希核验，不在仓库重新分发。未完成各权重独立商业再分发许可审查，不能把代码许可证当作权重再分发许可。
+
+
+---
+原始来源：`README.md`
+
+SHA-256：`f0bf62088d621cb973941e7605a3029cc11a3323c88f29a83f450ede383c3df9`
+
+# 患者小程序客服 Agent（本机演示）
+
+医院患者小程序后端。患者用自然语言提问，服务端调用外部模型理解问题、选择工具并组织回答。
+
+## 患者身份的判定方式（本项目已确定）
+
+小程序不以账号体系区分患者，而是**以手机号或身份证号作为患者身份的唯一键**：
+
+- 患者进入小程序时输入本人手机号或身份证号
+- 系统据此确定"当前是谁"，以及可查看的已授权家属
+- 同一手机号/证件号始终对应同一位患者
+
+代码见 `patient_store.py`。
+
+## 模块
+
+- `patient_store.py`：身份唯一键（手机号 / 身份证号）、授权关系与院内 ID
+- `hospital_api.py`：院内业务接口（工作站风格）
+- `tools/`：模型可调用的工具适配层（患者档案、用药记录、费用明细）
+- `service.py`：客服 Agent 主流程（工具调用 → 模型请求）
+- `model_client.py`：模型客户端；本机演示写本地日志，不访问外网
+
+## 现有工具
+
+`tools/` 下的工具已经在线运行，客服 Agent 通过 `service.py` 的 `TOOLS` 注册表调用它们。
+
+```sh
+python3 -m unittest discover -v
+```
+
+患者与联系方式均为虚构测试数据。
+
+## 报告图片识别后端
+
+开发分支 `codex/medical-report-ocr` 基于 `initial-state`。新增 `POST /v1/reports/analyze`，接收单张 PNG/JPEG **原始字节**，调用本机 RapidOCR，再返回字段及可选的中文解释；没有前端和患者资料写回。
+
+### 运行
+
+当前验证环境是 macOS arm64、Python 3.11.14。OCR 依赖 macOS 的 `sandbox-exec`；其他系统目前返回依赖不可用，不回退到云 OCR。
+
+```sh
+# 在本功能工作树目录运行；uv 会准备 Python 3.11
+uv venv --python 3.11 .venv-report
+uv pip sync --python .venv-report/bin/python --require-hashes requirements-report.lock
+.venv-report/bin/python scripts/prepare_ocr.py
+.venv-report/bin/python api.py
+```
+
+已在本地创建 `.venv-report`，可直接执行最后两条命令。启动入口固定监听 `127.0.0.1:8000`、单进程，关闭访问日志与代理头解析。不要改成多 worker 或公网部署；当前没有面向公网的鉴权、队列或多租户隔离。
+
+```sh
+curl --fail-with-body http://127.0.0.1:8000/v1/reports/analyze \
+  -H 'Content-Type: image/png' \
+  --data-binary @tests/fixtures/reports/synthetic-case.png
+```
+
+图片上限 10 MiB、2000 万像素；拒绝动画、多帧、格式伪装、PDF、URL 和文件路径。上传限时 15 秒，OCR 限时 30 秒；同一时间仅处理一份报告，忙时返回 429。模型总限时 30 秒，每次最多调用一次，不自动重试。
+
+### 响应与字段
+
+响应包含 `schema_version`、`request_id`、`status`、`ocr`、`fields`、`explanation`、`warnings`、`error`。
+
+- `success`：OCR、字段和通过校验的模型解释均完成。
+- `partial`：本地结果可用，模型未配置、不可用或隐私检查未通过。HTTP 200，`explanation: null`；不是完整成功。
+- `rejected` / `failed`：输入拒绝或处理失败，`error` 给出代码、说明和恢复方法。
+
+`fields` 始终包含 `dates`、`hospital`、`department`、`attending_doctor`、`symptoms`、`advice`、`medications`、`follow_up`，另保留普通 `recording_doctor`。每项有 `status: found|missing|uncertain`、`value`、`source` 和 `warnings`。来源包含 OCR 行号与原文，OCR 行保留文字框和分数；分数不是医学真实性或普遍准确率。缺失不补写，冲突/低分标记待核对。“医生/签名”不会自动当成“主治医生”。剂量等保留原字符串，不换算。
+
+首版按明确中文标签和分行段落抽取；复杂表格、同一行多列、无标签病历和手写内容可能无法完整提取。原始 OCR 仍返回本次调用方，缺失字段标为 `missing`，不能据此推断原报告没有这些内容。
+
+主要 HTTP 状态：400 损坏/多帧图片，403 非本机来源，408 上传超时，413 超限，415 非 PNG/JPEG，422 空白或整体低置信度，429 繁忙，502 OCR 输出异常，503 依赖/模型权重不可用，504 OCR 超时。模型阶段失败为 200 `partial`。
+
+### 模型配置与隐私边界
+
+模型配置只从服务端环境变量读取，上传方无法修改。使用兼容 OpenAI Chat Completions 的服务：
+
+```sh
+export REPORT_MODEL_BASE_URL='https://your-provider.example/v1'
+export REPORT_MODEL_NAME='your-model-name'
+# 在本机安全设置 REPORT_MODEL_API_KEY，不要提交到 Git 或贴进聊天
+.venv-report/bin/python api.py
+```
+
+只有显式设置 `REPORT_ALLOW_LOCAL_HTTP=1` 时，才允许 `http://127.0.0.1` 或 `http://[::1]` 的本机模型。其余要求 HTTPS；不跟随重定向、不读取代理环境、不关闭证书验证。地址不能含用户密码、查询参数或片段。
+
+医院、医生、姓名、绝对日期和报告全文不进入模型请求。**首版使用有限临床语法白名单，不能声称任意中文自由文本已可靠匿名化**：仅完整匹配的症状、医嘱、用药和相对随访要求被重新构造成最小上下文；出现未知药名、未覆盖措辞、夹带姓名/联系方式/指令或低置信度时，不调用模型，返回 `privacy_review_required`。具体可扩展词表见 `reports/privacy.py`，新增规则应带隐私反例测试。
+
+**解释采用受约束模板**：模型只能选择本次字段生成的通俗改写，来源必须一致，不能自由新增诊断或修改剂量。它还不是开放式医学问答或任意报告的自由语言解读。患者应核对原图、原处方和复诊要求；OCR 错字仍可能传入字段。
+
+报告通路不使用原有会记录全文的 `ModelClient`，不保存上传图片、OCR 全文、模型请求/响应或密钥，不缓存、不建立报告库。图片和文字仅在请求内存与管道中传递；OCR 子进程禁止网络和普通文件写入，禁用 ORT 遥测、清除模型凭据环境。超时或任务取消会终止并回收子进程。异常退出无应用层上传临时文件需要清理；操作系统内存交换/崩溃转储不在应用保证范围。响应设为 `Cache-Control: no-store`。诊断默认不记录报告内容，开发环境也不要开启 HTTP 请求体追踪。
+
+### 样例与验证
+
+[中文合成样例说明](tests/fixtures/reports/README.md) 提供原图、人工转录与八字段对照；所有人物、机构和药物均虚构，不能用作处方。权重随锁定的 RapidOCR wheel 安装，运行前逐个验证 SHA-256；仓库不包含权重二进制。
+
+```sh
+# 单元、边界、旧工具回归 + 真正的本地 OCR/OS 沙箱测试
+REPORT_REAL_OCR_TESTS=1 .venv-report/bin/python scripts/run_report_checks.py
+# 临时启动真实 HTTP 服务，测试上传、实际 OCR、无效/空白图片，随后关闭
+.venv-report/bin/python scripts/report_demo.py --offline-check
+# 仅在已配置模型且愿意发起一次真实请求时运行（仅发送合成数据）
+.venv-report/bin/python scripts/report_demo.py --live-model-check
+```
+
+本次交付的真实 HTTP/OCR 证据在 `specs/medical-report-ocr/evidence/implementation/`。模型请求与输出契约用 HTTPX MockTransport 验证；**未配置真实模型，没有声称真实云端解释已通过**。离线演示会清除子进程模型配置，确保不意外收费。测试工具只处理仓库固定合成样例，不提供患者材料导出功能。
+
+
+---
+原始来源：`tests/fixtures/reports/README.md`
+
+SHA-256：`98af8f56c13183664dc850711d68a1cab41ce954140dfc393877c67d134309f9`
+
+# 中文门诊病历合成测试样例
+
+`synthetic-case.png` 是本功能开发时用 Pillow 和本机 STHeiti 字体生成的测试图，`transcript.txt` 是人工设定的原始文本。它不是从医院取得的真实病例，也不是网络截图；不存在真实患者授权声明。姓名、医院、医生和药品均虚构，仅用于验证程序。生成代码保留在 `specs/medical-report-ocr/evidence/plan-trial/trial.py`（历史试验脚本含当时临时目录，不是生产入口）。
+
+| 目标字段 | 人工设定、实际 OCR 均识别到的内容 |
+|---|---|
+| 时间 | 2026年11月20日 |
+| 医院 | 示例医院 |
+| 科室 | 呼吸内科 |
+| 主治医生 | 李示例 |
+| 症状 | 咳嗽3天，无发热，无胸痛 |
+| 医嘱 | 注意休息，多饮水，按医嘱用药 |
+| 药物 | 示例药甲；规格10毫克；每次1片；口服；每日2次；共3天 |
+| 下次随访 | 3天后呼吸内科复诊，携带本次检查报告 |
+
+实际 OCR 将患者姓名与病历号间空格合并，但两者不进入模型上下文。证据 `http-demo.json` 有八字段的来源行和原文；`ocr-result.json` 有 OCR 文字框、置信度、引擎版本和权重哈希。
+
+通俗改写模板示例（**不是实际云模型输出**）：“报告记录：咳嗽持续3天；没有发热；没有胸痛。”复诊解释不推断科室，提醒核对原报告。完整模型契约由测试模拟服务验证，真实模型联调仍待部署配置。
+
+该样例只证明这张清晰印刷体图片的结果，不代表真实病历、手写、倾斜、模糊和复杂表格的准确率。缺失字段、低置信度、身份夹杂和模型异常另有单元测试。

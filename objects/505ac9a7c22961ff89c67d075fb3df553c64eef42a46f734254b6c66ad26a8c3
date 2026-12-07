@@ -1,0 +1,796 @@
+# 报告 OCR 功能｜实际测试证据
+
+目标 FormSy 项目：a725e725-062b-448a-8a70-d66249b92eda
+
+这是既有 OCR 功能材料的同步副本，不是新执行测试或流程阶段通过声明。原文中的本地流程 ID、历史状态和路径作为来源保留；当前目标项目以上述 ID 为准。
+
+33 项测试，0 失败、0 错误、0 跳过；包括真实本地 OCR 与真实 HTTP 上传。真实云模型未测试，模型协议使用模拟传输验证。合成样例不存在真实患者材料。以下是已保存执行输出，不表示本次上传时重新运行测试，也不表示独立服务端验证。
+
+## tests.json
+
+来源：`specs/medical-report-ocr/evidence/implementation/tests.json`；SHA-256：`64597fc69449a462845e30eb6031eb2e2fed1ffcefe23d0498b9c8d0547e157b`
+
+```json
+{
+  "tests_run": 33,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "success": true,
+  "real_ocr_enabled": true,
+  "real_cloud_model_tested": false
+}
+```
+
+## tests.log
+
+来源：`specs/medical-report-ocr/evidence/implementation/tests.log`；SHA-256：`91200191bcde3904bac4f16ee2e02834f7292989f130c06f652458f7dd0fceef`
+
+```text
+test_actual_agent_tool_and_no_legacy_logging (test_report_api.ApiTests.test_actual_agent_tool_and_no_legacy_logging) ... ok
+test_busy_then_release_after_failure (test_report_api.ApiTests.test_busy_then_release_after_failure) ... ok
+test_privacy_failure_skips_model (test_report_api.ApiTests.test_privacy_failure_skips_model) ... ok
+test_unsafe_media_hosts_and_size (test_report_api.ApiTests.test_unsafe_media_hosts_and_size) ... ok
+test_stream_limit_without_content_length_and_timeout (test_report_api.BoundaryTests.test_stream_limit_without_content_length_and_timeout) ... ok
+test_valid_model_output_reaches_success (test_report_api.BoundaryTests.test_valid_model_output_reaches_success) ... ok
+test_actual_image_through_api (test_report_integration.RealOCRTests.test_actual_image_through_api) ... ok
+test_sandbox_denies_network_and_file_write (test_report_integration.RealOCRTests.test_sandbox_denies_network_and_file_write) ... ok
+test_timeout_reaps_real_child (test_report_integration.RealOCRTests.test_timeout_reaps_real_child) ... ok
+test_old_query_imports_without_optional_ocr_dependencies (test_report_legacy.LegacyTests.test_old_query_imports_without_optional_ocr_dependencies) ... ok
+test_malformed_url_is_safe_configuration_error (test_report_model.ConfigurationTests.test_malformed_url_is_safe_configuration_error) ... ok
+test_all_malformed_envelopes_become_safe_model_failure (test_report_model.MalformedEnvelopeTests.test_all_malformed_envelopes_become_safe_model_failure) ... ok
+test_one_minimal_request_and_valid_sources (test_report_model.ModelTests.test_one_minimal_request_and_valid_sources) ... ok
+test_unsafe_endpoint_and_oversized_response (test_report_model.ModelTests.test_unsafe_endpoint_and_oversized_response) ... ok
+test_untrusted_output_and_network_failure_fail_closed (test_report_model.ModelTests.test_untrusted_output_and_network_failure_fail_closed) ... ok
+test_blank_low_confidence_and_bad_worker_results (test_report_ocr.ImageTests.test_blank_low_confidence_and_bad_worker_results) ... ok
+test_multiframe_rejected (test_report_ocr.ImageTests.test_multiframe_rejected) ... ok
+test_pixel_and_byte_limits (test_report_ocr.ImageTests.test_pixel_and_byte_limits) ... ok
+test_real_format_validation (test_report_ocr.ImageTests.test_real_format_validation) ... ok
+test_never_infers_original_department_for_referral (test_report_privacy.FollowUpSafetyTests.test_never_infers_original_department_for_referral) ... ok
+test_low_confidence_never_egresses (test_report_privacy.PrivacyTests.test_low_confidence_never_egresses) ... ok
+test_no_identity_or_absolute_date_egress (test_report_privacy.PrivacyTests.test_no_identity_or_absolute_date_egress) ... ok
+test_unknown_drugs_fail_closed (test_report_privacy.PrivacyTests.test_unknown_drugs_fail_closed) ... ok
+test_unknown_names_contacts_and_instructions_fail_closed (test_report_privacy.PrivacyTests.test_unknown_names_contacts_and_instructions_fail_closed) ... ok
+test_conflicts_and_low_confidence_are_uncertain (test_reports.FieldTests.test_conflicts_and_low_confidence_are_uncertain) ... ok
+test_eight_fields_and_original_doses (test_reports.FieldTests.test_eight_fields_and_original_doses) ... ok
+test_medication_multirow_and_missing_parts (test_reports.FieldTests.test_medication_multirow_and_missing_parts) ... ok
+test_multiline_sections_keep_source_and_stop_at_identifiers (test_reports.FieldTests.test_multiline_sections_keep_source_and_stop_at_identifiers) ... ok
+test_signature_is_not_attending_and_missing_not_invented (test_reports.FieldTests.test_signature_is_not_attending_and_missing_not_invented) ... ok
+test_bills_include_patient_header (test_tools.ToolTests.test_bills_include_patient_header) ... ok
+test_medications_include_patient_header (test_tools.ToolTests.test_medications_include_patient_header) ... ok
+test_patient_profile_returns_full_record (test_tools.ToolTests.test_patient_profile_returns_full_record) ... ok
+test_unauthorized_patient_rejected (test_tools.ToolTests.test_unauthorized_patient_rejected) ... ok
+
+----------------------------------------------------------------------
+Ran 33 tests in 1.349s
+
+OK
+{"tests_run": 33, "failures": 0, "errors": 0, "skipped": 0, "success": true, "real_ocr_enabled": true, "real_cloud_model_tested": false}
+```
+
+## http-demo.json
+
+来源：`specs/medical-report-ocr/evidence/implementation/http-demo.json`；SHA-256：`b133e95c381d2ffdc9b1a812a7cbb6396f1d0e0ceb49ab877d3976c27d4d3171`
+
+```json
+{
+  "synthetic_only": true,
+  "real_http": true,
+  "real_local_ocr": true,
+  "real_model": false,
+  "sample": {
+    "schema_version": 1,
+    "request_id": "c05f7496-d659-481a-ae9a-41c3e1386734",
+    "status": "partial",
+    "ocr": {
+      "engine": "RapidOCR",
+      "version": "3.10.0",
+      "runtime_version": "1.32.0",
+      "models": {
+        "Det": {
+          "name": "PP-OCRv6_det_small.onnx",
+          "sha256": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f"
+        },
+        "Cls": {
+          "name": "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+          "sha256": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c"
+        },
+        "Rec": {
+          "name": "PP-OCRv6_rec_small.onnx",
+          "sha256": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884"
+        }
+      },
+      "lines": [
+        {
+          "id": "L1",
+          "text": "中文门诊病历（合成测试，非真实患者）",
+          "confidence": 0.97047,
+          "box": [
+            [
+              41.0,
+              29.0
+            ],
+            [
+              667.0,
+              29.0
+            ],
+            [
+              667.0,
+              71.0
+            ],
+            [
+              41.0,
+              71.0
+            ]
+          ]
+        },
+        {
+          "id": "L2",
+          "text": "就诊时间：2026年11月20日",
+          "confidence": 0.99992,
+          "box": [
+            [
+              40.0,
+              106.0
+            ],
+            [
+              484.0,
+              106.0
+            ],
+            [
+              484.0,
+              149.0
+            ],
+            [
+              40.0,
+              149.0
+            ]
+          ]
+        },
+        {
+          "id": "L3",
+          "text": "医院：示例医院",
+          "confidence": 0.99984,
+          "box": [
+            [
+              40.0,
+              184.0
+            ],
+            [
+              292.0,
+              184.0
+            ],
+            [
+              292.0,
+              226.0
+            ],
+            [
+              40.0,
+              226.0
+            ]
+          ]
+        },
+        {
+          "id": "L4",
+          "text": "科室：呼吸内科",
+          "confidence": 0.99975,
+          "box": [
+            [
+              40.0,
+              263.0
+            ],
+            [
+              293.0,
+              263.0
+            ],
+            [
+              293.0,
+              305.0
+            ],
+            [
+              40.0,
+              305.0
+            ]
+          ]
+        },
+        {
+          "id": "L5",
+          "text": "主治医生：李示例",
+          "confidence": 0.99963,
+          "box": [
+            [
+              40.0,
+              340.0
+            ],
+            [
+              328.0,
+              340.0
+            ],
+            [
+              328.0,
+              383.0
+            ],
+            [
+              40.0,
+              383.0
+            ]
+          ]
+        },
+        {
+          "id": "L6",
+          "text": "姓名：王测试病历号：TEST20261120",
+          "confidence": 0.99964,
+          "box": [
+            [
+              38.0,
+              418.0
+            ],
+            [
+              645.0,
+              416.0
+            ],
+            [
+              645.0,
+              458.0
+            ],
+            [
+              38.0,
+              460.0
+            ]
+          ]
+        },
+        {
+          "id": "L7",
+          "text": "主诉：咳嗽3天，无发热，无胸痛。",
+          "confidence": 0.99978,
+          "box": [
+            [
+              40.0,
+              496.0
+            ],
+            [
+              589.0,
+              496.0
+            ],
+            [
+              589.0,
+              538.0
+            ],
+            [
+              40.0,
+              538.0
+            ]
+          ]
+        },
+        {
+          "id": "L8",
+          "text": "医嘱：注意休息，多饮水，按医嘱用药。",
+          "confidence": 0.9993,
+          "box": [
+            [
+              39.0,
+              573.0
+            ],
+            [
+              678.0,
+              573.0
+            ],
+            [
+              678.0,
+              618.0
+            ],
+            [
+              39.0,
+              618.0
+            ]
+          ]
+        },
+        {
+          "id": "L9",
+          "text": "药物清单：示例药甲；规格10毫克；每次1片；口服；每日2次；共3天。",
+          "confidence": 0.9995,
+          "box": [
+            [
+              40.0,
+              652.0
+            ],
+            [
+              1173.0,
+              652.0
+            ],
+            [
+              1173.0,
+              695.0
+            ],
+            [
+              40.0,
+              695.0
+            ]
+          ]
+        },
+        {
+          "id": "L10",
+          "text": "下次随访：3天后呼吸内科复诊，携带本次检查报告。",
+          "confidence": 0.99968,
+          "box": [
+            [
+              42.0,
+              730.0
+            ],
+            [
+              877.0,
+              730.0
+            ],
+            [
+              877.0,
+              772.0
+            ],
+            [
+              42.0,
+              772.0
+            ]
+          ]
+        }
+      ]
+    },
+    "fields": {
+      "dates": {
+        "status": "found",
+        "value": [
+          "2026年11月20日"
+        ],
+        "source": [
+          {
+            "line_id": "L2",
+            "quote": "2026年11月20日"
+          }
+        ],
+        "warnings": []
+      },
+      "hospital": {
+        "status": "found",
+        "value": "示例医院",
+        "source": [
+          {
+            "line_id": "L3",
+            "quote": "示例医院"
+          }
+        ],
+        "warnings": []
+      },
+      "department": {
+        "status": "found",
+        "value": "呼吸内科",
+        "source": [
+          {
+            "line_id": "L4",
+            "quote": "呼吸内科"
+          }
+        ],
+        "warnings": []
+      },
+      "attending_doctor": {
+        "status": "found",
+        "value": "李示例",
+        "source": [
+          {
+            "line_id": "L5",
+            "quote": "李示例"
+          }
+        ],
+        "warnings": []
+      },
+      "recording_doctor": {
+        "status": "missing",
+        "value": null,
+        "source": [],
+        "warnings": []
+      },
+      "symptoms": {
+        "status": "found",
+        "value": "咳嗽3天，无发热，无胸痛。",
+        "source": [
+          {
+            "line_id": "L7",
+            "quote": "咳嗽3天，无发热，无胸痛。"
+          }
+        ],
+        "warnings": []
+      },
+      "advice": {
+        "status": "found",
+        "value": "注意休息，多饮水，按医嘱用药。",
+        "source": [
+          {
+            "line_id": "L8",
+            "quote": "注意休息，多饮水，按医嘱用药。"
+          }
+        ],
+        "warnings": []
+      },
+      "medications": {
+        "status": "found",
+        "value": [
+          {
+            "name": "示例药甲",
+            "specification": "规格10毫克",
+            "dose": "每次1片",
+            "route": "口服",
+            "frequency": "每日2次",
+            "duration": "共3天",
+            "raw": "示例药甲；规格10毫克；每次1片；口服；每日2次；共3天。",
+            "source": [
+              {
+                "line_id": "L9",
+                "quote": "示例药甲；规格10毫克；每次1片；口服；每日2次；共3天。"
+              }
+            ]
+          }
+        ],
+        "source": [
+          {
+            "line_id": "L9",
+            "quote": "示例药甲；规格10毫克；每次1片；口服；每日2次；共3天。"
+          }
+        ],
+        "warnings": []
+      },
+      "follow_up": {
+        "status": "found",
+        "value": "3天后呼吸内科复诊，携带本次检查报告。",
+        "source": [
+          {
+            "line_id": "L10",
+            "quote": "3天后呼吸内科复诊，携带本次检查报告。"
+          }
+        ],
+        "warnings": []
+      }
+    },
+    "explanation": null,
+    "warnings": [
+      "OCR 可能存在误识别，请核对原图；药物剂量和复诊安排以原医嘱为准。",
+      "model_not_configured",
+      "解释暂不可用，请检查本机模型配置或稍后重试；已保留本地识别结果。"
+    ],
+    "error": null
+  },
+  "invalid_image": {
+    "schema_version": 1,
+    "request_id": "0b556618-2a4b-4abe-a829-206b4b832e56",
+    "status": "rejected",
+    "ocr": null,
+    "fields": null,
+    "explanation": null,
+    "warnings": [],
+    "error": {
+      "code": "invalid_image",
+      "message": "图片无效、损坏或包含多帧。",
+      "action": "请核对输入后重试。"
+    }
+  },
+  "blank_image": {
+    "schema_version": 1,
+    "request_id": "48257ac3-f926-4b92-b454-5a692afee366",
+    "status": "rejected",
+    "ocr": null,
+    "fields": null,
+    "explanation": null,
+    "warnings": [],
+    "error": {
+      "code": "unreadable_report",
+      "message": "未识别到足够清晰的文字。",
+      "action": "请上传光线充足、文字清晰的单页图片。"
+    }
+  }
+}
+```
+
+## http-demo.log
+
+来源：`specs/medical-report-ocr/evidence/implementation/http-demo.log`；SHA-256：`686084c00bb1a609ee192d46535f819bce511a4d42670a8fcc3e1e3869b07ba4`
+
+```text
+{
+  "status": "passed",
+  "real_model": false,
+  "sample_status": "partial",
+  "fields": {
+    "dates": [
+      "2026年11月20日"
+    ],
+    "hospital": "示例医院",
+    "department": "呼吸内科",
+    "attending_doctor": "李示例",
+    "recording_doctor": null,
+    "symptoms": "咳嗽3天，无发热，无胸痛。",
+    "advice": "注意休息，多饮水，按医嘱用药。",
+    "medications": [
+      {
+        "name": "示例药甲",
+        "specification": "规格10毫克",
+        "dose": "每次1片",
+        "route": "口服",
+        "frequency": "每日2次",
+        "duration": "共3天",
+        "raw": "示例药甲；规格10毫克；每次1片；口服；每日2次；共3天。",
+        "source": [
+          {
+            "line_id": "L9",
+            "quote": "示例药甲；规格10毫克；每次1片；口服；每日2次；共3天。"
+          }
+        ]
+      }
+    ],
+    "follow_up": "3天后呼吸内科复诊，携带本次检查报告。"
+  },
+  "invalid_image_http": 400,
+  "blank_image_http": 422
+}
+```
+
+## ocr-result.json
+
+来源：`specs/medical-report-ocr/evidence/implementation/ocr-result.json`；SHA-256：`a466314574cb1ebd9d4827d7eb5c13bba0a2f963bf326dba8394e91ef5036b9d`
+
+```json
+{
+  "engine": "RapidOCR",
+  "version": "3.10.0",
+  "runtime_version": "1.32.0",
+  "models": {
+    "Det": {
+      "name": "PP-OCRv6_det_small.onnx",
+      "sha256": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f"
+    },
+    "Cls": {
+      "name": "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+      "sha256": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c"
+    },
+    "Rec": {
+      "name": "PP-OCRv6_rec_small.onnx",
+      "sha256": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884"
+    }
+  },
+  "lines": [
+    {
+      "id": "L1",
+      "text": "中文门诊病历（合成测试，非真实患者）",
+      "confidence": 0.97047,
+      "box": [
+        [
+          41.0,
+          29.0
+        ],
+        [
+          667.0,
+          29.0
+        ],
+        [
+          667.0,
+          71.0
+        ],
+        [
+          41.0,
+          71.0
+        ]
+      ]
+    },
+    {
+      "id": "L2",
+      "text": "就诊时间：2026年11月20日",
+      "confidence": 0.99992,
+      "box": [
+        [
+          40.0,
+          106.0
+        ],
+        [
+          484.0,
+          106.0
+        ],
+        [
+          484.0,
+          149.0
+        ],
+        [
+          40.0,
+          149.0
+        ]
+      ]
+    },
+    {
+      "id": "L3",
+      "text": "医院：示例医院",
+      "confidence": 0.99984,
+      "box": [
+        [
+          40.0,
+          184.0
+        ],
+        [
+          292.0,
+          184.0
+        ],
+        [
+          292.0,
+          226.0
+        ],
+        [
+          40.0,
+          226.0
+        ]
+      ]
+    },
+    {
+      "id": "L4",
+      "text": "科室：呼吸内科",
+      "confidence": 0.99975,
+      "box": [
+        [
+          40.0,
+          263.0
+        ],
+        [
+          293.0,
+          263.0
+        ],
+        [
+          293.0,
+          305.0
+        ],
+        [
+          40.0,
+          305.0
+        ]
+      ]
+    },
+    {
+      "id": "L5",
+      "text": "主治医生：李示例",
+      "confidence": 0.99963,
+      "box": [
+        [
+          40.0,
+          340.0
+        ],
+        [
+          328.0,
+          340.0
+        ],
+        [
+          328.0,
+          383.0
+        ],
+        [
+          40.0,
+          383.0
+        ]
+      ]
+    },
+    {
+      "id": "L6",
+      "text": "姓名：王测试病历号：TEST20261120",
+      "confidence": 0.99964,
+      "box": [
+        [
+          38.0,
+          418.0
+        ],
+        [
+          645.0,
+          416.0
+        ],
+        [
+          645.0,
+          458.0
+        ],
+        [
+          38.0,
+          460.0
+        ]
+      ]
+    },
+    {
+      "id": "L7",
+      "text": "主诉：咳嗽3天，无发热，无胸痛。",
+      "confidence": 0.99978,
+      "box": [
+        [
+          40.0,
+          496.0
+        ],
+        [
+          589.0,
+          496.0
+        ],
+        [
+          589.0,
+          538.0
+        ],
+        [
+          40.0,
+          538.0
+        ]
+      ]
+    },
+    {
+      "id": "L8",
+      "text": "医嘱：注意休息，多饮水，按医嘱用药。",
+      "confidence": 0.9993,
+      "box": [
+        [
+          39.0,
+          573.0
+        ],
+        [
+          678.0,
+          573.0
+        ],
+        [
+          678.0,
+          618.0
+        ],
+        [
+          39.0,
+          618.0
+        ]
+      ]
+    },
+    {
+      "id": "L9",
+      "text": "药物清单：示例药甲；规格10毫克；每次1片；口服；每日2次；共3天。",
+      "confidence": 0.9995,
+      "box": [
+        [
+          40.0,
+          652.0
+        ],
+        [
+          1173.0,
+          652.0
+        ],
+        [
+          1173.0,
+          695.0
+        ],
+        [
+          40.0,
+          695.0
+        ]
+      ]
+    },
+    {
+      "id": "L10",
+      "text": "下次随访：3天后呼吸内科复诊，携带本次检查报告。",
+      "confidence": 0.99968,
+      "box": [
+        [
+          42.0,
+          730.0
+        ],
+        [
+          877.0,
+          730.0
+        ],
+        [
+          877.0,
+          772.0
+        ],
+        [
+          42.0,
+          772.0
+        ]
+      ]
+    }
+  ]
+}
+```
+
+## dependency-audit.json
+
+来源：`specs/medical-report-ocr/evidence/implementation/dependency-audit.json`；SHA-256：`52ae61bd35167182722da6220bba98f827b68d3550c0d6d5c92dea945378d9d5`
+
+```json
+{"dependencies": [{"name": "annotated-doc", "version": "0.0.7", "vulns": []}, {"name": "annotated-types", "version": "0.8.0", "vulns": []}, {"name": "anyio", "version": "4.16.0", "vulns": []}, {"name": "certifi", "version": "2026.11.20", "vulns": []}, {"name": "charset-normalizer", "version": "3.5.3", "vulns": []}, {"name": "click", "version": "8.5.1", "vulns": []}, {"name": "colorlog", "version": "6.12.0", "vulns": []}, {"name": "fastapi", "version": "0.165.2", "vulns": []}, {"name": "flatbuffers", "version": "25.12.19", "vulns": []}, {"name": "h11", "version": "0.16.0", "vulns": []}, {"name": "httpcore", "version": "1.0.9", "vulns": []}, {"name": "httpx", "version": "0.29.0", "vulns": []}, {"name": "idna", "version": "3.21", "vulns": []}, {"name": "numpy", "version": "2.4.6", "vulns": []}, {"name": "omegaconf", "version": "2.4.0", "vulns": []}, {"name": "onnxruntime", "version": "1.32.0", "vulns": []}, {"name": "opencv-python-headless", "version": "5.1.0.95", "vulns": []}, {"name": "opentelemetry-api", "version": "1.46.1", "vulns": []}, {"name": "packaging", "version": "26.4", "vulns": []}, {"name": "pillow", "version": "13.0.0", "vulns": []}, {"name": "protobuf", "version": "7.36.2", "vulns": []}, {"name": "pyclipper", "version": "1.4.0", "vulns": []}, {"name": "pydantic", "version": "2.14.4", "vulns": []}, {"name": "pydantic-core", "version": "2.50.5", "vulns": []}, {"name": "pyyaml", "version": "6.0.4", "vulns": []}, {"name": "rapidocr", "version": "3.10.0", "vulns": []}, {"name": "requests", "version": "2.34.2", "vulns": []}, {"name": "shapely", "version": "2.2.0", "vulns": []}, {"name": "six", "version": "1.17.0", "vulns": []}, {"name": "starlette", "version": "1.10.0", "vulns": []}, {"name": "tqdm", "version": "4.70.1", "vulns": []}, {"name": "typing-extensions", "version": "4.16.0", "vulns": []}, {"name": "typing-inspection", "version": "0.4.5", "vulns": []}, {"name": "urllib3", "version": "2.8.0", "vulns": []}, {"name": "uvicorn", "version": "0.55.0", "vulns": []}], "fixes": []}
+```
