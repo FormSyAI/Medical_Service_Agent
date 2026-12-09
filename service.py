@@ -14,10 +14,16 @@ TOOLS = {
 }
 
 
+from tools.report_ocr import report_ocr
+
+REPORT_TOOLS = {"report_ocr": report_ocr}
+
+
 class CustomerServiceAgent:
-    def __init__(self, model_client=None):
+    def __init__(self, model_client=None, *, report_config=None):
         self.model = model_client or ModelClient()
         self.last_result = None
+        self.report_config = report_config
 
     def _system_message(self):
         return {
@@ -48,3 +54,40 @@ class CustomerServiceAgent:
             {"role": "assistant", "tool_call": {"name": name, "arguments": arguments}},
             {"role": "tool", "name": name, "content": result},
         ])
+
+    async def analyze_report(self, image_bytes, media_type, cancel=None, deadline=None):
+        """Independent request; report data never enters the original model/log path."""
+        import time
+        import uuid
+        from reports.config import ReportConfig
+        from reports.fields import extract_fields
+        from reports.privacy import approve
+        from reports.explanation import explain
+        from reports.types import checkpoint, ReportError, error_result, unavailable, MAX_RESPONSE
+
+        request_id = str(uuid.uuid4())
+        deadline = min(deadline, time.monotonic()+90) if deadline else time.monotonic()+90
+        try:
+            checkpoint(cancel, deadline)
+            ocr = await REPORT_TOOLS['report_ocr'](image_bytes, media_type, cancel=cancel, deadline=deadline)
+            checkpoint(cancel)
+            fields = extract_fields(ocr['lines'])
+            approved = approve(fields)
+            explanation = unavailable('privacy_rejected')
+            if time.monotonic() >= deadline:
+                explanation = unavailable('total_timeout')
+            elif approved:
+                try:
+                    explanation = await explain(approved, self.report_config or ReportConfig.from_env(), cancel=cancel, deadline=deadline)
+                except ReportError:
+                    explanation = unavailable('total_timeout')
+            warnings = [{'code': f['status'], 'message': '该字段缺失或需要核对原件', 'field': k}
+                        for k,f in fields.items() if f['status'] != 'found']
+            result = {'schema_version': 1, 'request_id': request_id,
+                      'status': 'ok' if explanation['status']=='available' and not warnings else 'partial',
+                      'ocr': ocr, 'fields': fields, 'explanation': explanation, 'warnings': warnings, 'error': None}
+            if len(json.dumps(result, ensure_ascii=False).encode()) > MAX_RESPONSE:
+                raise ReportError('result_too_large')
+            return result
+        except ReportError as exc:
+            return error_result(exc.code, request_id)[1]
